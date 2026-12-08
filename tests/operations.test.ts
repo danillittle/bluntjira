@@ -4,12 +4,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { JiraClient } from "../src/jira-client.js";
+import type { FetchLike } from "../src/jira-client.js";
 import { registerTools } from "../src/tools.js";
 
-const config = { url: "https://jira.example.com/jira", cookieName: "JSESSIONID", cookieValue: "test-session-token" };
+const config = { url: "https://jira.example.com/jira", token: "test-token" };
 
-async function connect(fetchImpl: typeof fetch, timeoutMs = 30_000) {
-  const server = new McpServer({ name: "bluntjira", version: "0.2.0" });
+async function connect(fetchImpl: FetchLike, timeoutMs = 30_000) {
+  const server = new McpServer({ name: "bluntjira", version: "0.3.0" });
   registerTools(server, new JiraClient(config, { fetch: fetchImpl, timeoutMs }));
   const client = new Client({ name: "operations-test", version: "1.0.0" });
   const [local, remote] = InMemoryTransport.createLinkedPair();
@@ -51,6 +52,7 @@ for (const args of [
       assert.equal(init?.method, "POST");
       assert.equal(new Headers(init?.headers).get("Content-Type"), "application/json");
       assert.deepEqual(JSON.parse(String(init?.body)), {
+        fields: ["summary", "status", "assignee", "issuetype", "priority"],
         ...args, startAt: args.startAt ?? 0, maxResults: args.maxResults ?? 50,
       });
       return Response.json(page);
@@ -68,12 +70,14 @@ for (const [name, args] of [
   ["get_issue", { issueKey: " " }],
   ["get_issue", { issueKey: ".." }],
   ["get_issue", { issueKey: "TEST-1", fields: "summary" }],
+  ["get_issue", { issueKey: "TEST-1", fields: [] }],
   ["search_issues", { jql: " " }],
   ["search_issues", { jql: "project = TEST", startAt: -1 }],
   ["search_issues", { jql: "project = TEST", startAt: 1.5 }],
   ["search_issues", { jql: "project = TEST", maxResults: 0 }],
   ["search_issues", { jql: "project = TEST", maxResults: 101 }],
   ["search_issues", { jql: "project = TEST", extra: true }],
+  ["search_issues", { jql: "project = TEST", fields: [] }],
 ] as const) {
   test(`${name} rejects invalid arguments ${JSON.stringify(args)} before HTTP`, async (t) => {
     let calls = 0;
@@ -143,7 +147,7 @@ for (const failure of ["network", "timeout", "body-timeout", "invalid-json"] as 
     let calls = 0;
     const connection = await connect(async (_input, init) => {
       calls++;
-      if (failure === "network") throw new Error(`transport leaked ${config.cookieValue}`);
+      if (failure === "network") throw new Error(`transport leaked ${config.token}`);
       if (failure === "invalid-json") return new Response("<html>private</html>", { status: 201 });
       const signal = init?.signal;
       assert.ok(signal);
@@ -164,7 +168,7 @@ for (const failure of ["network", "timeout", "body-timeout", "invalid-json"] as 
     const text = JSON.stringify(result.content);
     assert.match(text, /outcome is unknown/i);
     assert.match(text, /check.*before.*retry/i);
-    assert.ok(!text.includes(config.cookieValue));
+    assert.ok(!text.includes(config.token));
     assert.ok(!text.includes("private"));
     assert.equal(calls, 1);
   });
@@ -194,6 +198,14 @@ for (const operation of [
     path: "/issue/TEST-1/comment?startAt=50&maxResults=1", body: undefined, result: { startAt: 50, total: 100, comments: [] } },
   { name: "add_comment", args: { issueKey: "TEST-1", body: "Jira *wiki*\nSecond line" }, method: "POST", path: "/issue/TEST-1/comment",
     body: { body: "Jira *wiki*\nSecond line" }, result: { id: "10001", body: "Jira *wiki*\nSecond line" } },
+  { name: "get_create_meta", args: { projectKey: "TEST" }, method: "GET",
+    path: "/issue/createmeta/TEST/issuetypes?startAt=0&maxResults=50", body: undefined, result: { isLast: true, values: [{ id: "1", name: "Bug" }] } },
+  { name: "get_create_meta", args: { projectKey: "TEST", issueTypeId: "1", startAt: 50, maxResults: 100 }, method: "GET",
+    path: "/issue/createmeta/TEST/issuetypes/1?startAt=50&maxResults=100", body: undefined, result: { isLast: true, values: [{ fieldId: "summary", required: true }] } },
+  { name: "assign_issue", args: { issueKey: "TEST-1", assignee: null }, method: "PUT", path: "/issue/TEST-1/assignee",
+    body: { name: null }, result: null },
+  { name: "link_issues", args: { type: "Blocks", inwardIssue: "TEST-1", outwardIssue: "TEST-2" }, method: "POST", path: "/issueLink",
+    body: { type: { name: "Blocks" }, inwardIssue: { key: "TEST-1" }, outwardIssue: { key: "TEST-2" } }, result: null },
   { name: "get_transitions", args: { issueKey: "TEST-1" }, method: "GET", path: "/issue/TEST-1/transitions?expand=transitions.fields",
     body: undefined, result: { transitions: [{ id: "31", fields: { resolution: { required: true } } }] } },
   { name: "transition_issue", args: { issueKey: "TEST-1", transitionId: "31", fields: { resolution: { name: "Done" }, customfield_100: null } },
@@ -246,18 +258,19 @@ for (const [name, args] of [
   });
 }
 
-test("exactly nine tools are exposed with conservative read/write annotations", async (t) => {
+test("exactly twelve tools are exposed with conservative read/write annotations", async (t) => {
   const connection = await connect(async () => Response.json({}));
   t.after(connection.close);
   const { tools } = await connection.client.listTools();
-  const reads = ["get_projects", "get_issue", "search_issues", "get_comments", "get_transitions"];
-  const writes = ["create_issue", "update_issue", "add_comment", "transition_issue"];
+  const reads = ["get_projects", "get_issue", "search_issues", "get_comments", "get_transitions", "get_create_meta"];
+  const writes = ["create_issue", "update_issue", "add_comment", "transition_issue", "assign_issue", "link_issues"];
+  const additive = ["create_issue", "add_comment", "link_issues"];
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [...reads, ...writes].sort());
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, reads.includes(tool.name));
     if (writes.includes(tool.name)) {
-      assert.equal(tool.annotations?.destructiveHint, true);
-      assert.equal(tool.annotations?.idempotentHint, false);
+      assert.equal(tool.annotations?.destructiveHint, !additive.includes(tool.name));
+      assert.equal(tool.annotations?.idempotentHint, tool.name === "assign_issue");
     }
   }
 });

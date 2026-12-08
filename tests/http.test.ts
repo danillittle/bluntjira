@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JiraClient, JiraRequestError } from "../src/jira-client.js";
 
-const config = { url: "https://jira.example.com/jira", cookieName: "JSESSIONID", cookieValue: "test-session:$@#" };
+const config = { url: "https://jira.example.com/jira", token: "test-token:$@#" };
 
 for (const status of [400, 401, 403, 404, 429, 500, 503]) {
   test(`reports HTTP ${status}, preserving safe Jira errors under the retry policy`, async () => {
@@ -29,12 +29,12 @@ for (const status of [400, 401, 403, 404, 429, 500, 503]) {
 
 test("redacts credentials in Jira errors and Retry-After", async () => {
   const jira = new JiraClient(config, { wait: async () => {}, fetch: async () => Response.json({
-    errorMessages: [config.cookieValue],
-    errors: { [config.cookieValue]: config.cookieValue },
-  }, { status: 429, headers: { "Retry-After": config.cookieValue } }) });
+    errorMessages: [config.token],
+    errors: { [config.token]: config.token },
+  }, { status: 429, headers: { "Retry-After": config.token } }) });
   await assert.rejects(jira.getProjects(), (error: unknown) => {
     assert.ok(error instanceof JiraRequestError);
-    for (const secret of [config.cookieValue, `${config.cookieName}=${config.cookieValue}`]) {
+    for (const secret of [config.token, `Bearer ${config.token}`]) {
       assert.ok(!error.message.includes(secret));
     }
     assert.match(error.message, /\[REDACTED\]/);
@@ -107,12 +107,12 @@ test("network failures expose no original error and are not retried", async () =
   let calls = 0;
   const jira = new JiraClient(config, { fetch: async () => {
     calls++;
-    throw new Error(`socket failed: ${config.cookieValue}`);
+    throw new Error(`socket failed: ${config.token}`);
   } });
   await assert.rejects(jira.getProjects(), (error: unknown) => {
     assert.ok(error instanceof JiraRequestError);
     assert.equal(error.kind, "network");
-    assert.ok(!error.message.includes(config.cookieValue));
+    assert.ok(!error.message.includes(config.token));
     assert.equal(error.cause, undefined);
     return true;
   });

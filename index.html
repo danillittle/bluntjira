@@ -109,17 +109,21 @@
                     <ol class="divide-y divide-white/15 border-y border-white/15">
                         <li class="grid gap-5 py-8 sm:grid-cols-[40px_1fr] lg:grid-cols-[40px_0.85fr_1.15fr] lg:gap-8">
                             <span aria-hidden="true" class="font-mono text-sm text-[#c5fa67]">01</span>
-                            <div><h3 class="text-xl font-medium">Войди в Jira</h3><p class="mt-3 max-w-md text-sm leading-6 text-[#a3a69a]">Выполни команду и введи HTTPS-адрес Jira, логин и пароль. Если нужен VPN — подключи его заранее.</p></div>
-                            <div class="min-w-0 border border-white/15 bg-[#171914] sm:col-start-2 lg:col-start-auto"><p class="border-b border-white/10 px-5 py-3 font-mono text-[10px] text-[#a3a69a]">ТЕРМИНАЛ</p><pre tabindex="0" aria-label="Команда входа в Jira" class="overflow-x-auto p-5 font-mono text-xs leading-6 sm:text-sm"><code><span class="text-[#c5fa67]">npx</span> -y bluntjira@0.2.0 login</code></pre></div>
+                            <div><h3 class="text-xl font-medium">Создай токен</h3><p class="mt-3 max-w-md text-sm leading-6 text-[#a3a69a]">В профиле Jira создай персональный токен доступа и скопируй его: Jira покажет токен только один раз. Если нужен VPN — подключи его заранее.</p></div>
+                            <div class="min-w-0 border border-white/15 bg-[#171914] sm:col-start-2 lg:col-start-auto"><p class="border-b border-white/10 px-5 py-3 font-mono text-[10px] text-[#a3a69a]">JIRA</p><p class="p-5 font-mono text-xs leading-6 sm:text-sm">Профиль → <span class="text-[#c5fa67]">Персональные токены доступа</span> → Создать токен</p></div>
                         </li>
                         <li class="grid gap-5 py-8 sm:grid-cols-[40px_1fr] lg:grid-cols-[40px_0.85fr_1.15fr] lg:gap-8">
                             <span aria-hidden="true" class="font-mono text-sm text-[#c5fa67]">02</span>
-                            <div><h3 class="text-xl font-medium">Подключи MCP-сервер</h3><p class="mt-3 max-w-md text-sm leading-6 text-[#a3a69a]">Добавь конфигурацию в настройки MCP своего AI-приложения. Затем перезапусти приложение или переподключи сервер.</p><a href="https://github.com/danillittle/bluntjira#подключение" class="mt-4 inline-flex min-h-11 items-center gap-3 text-sm underline decoration-white/30 underline-offset-4 hover:text-[#c5fa67]">Подробнее о настройке <span aria-hidden="true">↗</span></a></div>
+                            <div><h3 class="text-xl font-medium">Подключи MCP-сервер</h3><p class="mt-3 max-w-md text-sm leading-6 text-[#a3a69a]">Добавь конфигурацию в настройки MCP своего AI-приложения, указав адрес Jira и токен. Затем перезапусти приложение или переподключи сервер.</p><a href="https://github.com/danillittle/bluntjira#подключение" class="mt-4 inline-flex min-h-11 items-center gap-3 text-sm underline decoration-white/30 underline-offset-4 hover:text-[#c5fa67]">Подробнее о настройке <span aria-hidden="true">↗</span></a></div>
                             <div class="min-w-0 border border-white/15 bg-[#171914] sm:col-start-2 lg:col-start-auto"><p class="border-b border-white/10 px-5 py-3 font-mono text-[10px] text-[#a3a69a]">НАСТРОЙКИ MCP · JSON</p><pre tabindex="0" aria-label="Конфигурация MCP-сервера" class="overflow-x-auto p-5 font-mono text-xs leading-6"><code>{
   <span class="text-[#c5fa67]">"mcpServers"</span>: {
     <span class="text-[#c5fa67]">"bluntjira"</span>: {
       "command": "npx",
-      "args": ["-y", "bluntjira@0.2.0"]
+      "args": ["-y", "bluntjira@latest"],
+      "env": {
+        "JIRA_URL": "https://jira.example.com",
+        "JIRA_TOKEN": "твой-токен"
+      }
     }
   }
 }</code></pre></div>
@@ -130,12 +134,12 @@
                             <div class="flex items-center gap-4 border border-[#c5fa67]/25 bg-[#c5fa67]/[0.03] p-6 sm:col-start-2 lg:col-start-auto"><span aria-hidden="true" class="font-mono text-xl text-[#c5fa67]">↳</span><p class="text-base leading-7">«Покажи мои незакрытые задачи»</p></div>
                         </li>
                     </ol>
-                    <aside aria-label="Безопасность" class="mt-6 border-l-2 border-[#c5fa67]/60 pl-5 text-xs leading-6 text-[#a3a69a]"><p><strong class="font-medium text-[#f0f0e8]">Перед подключением.</strong> Логин и пароль хранятся открытым текстом в <code class="break-all">~/.bluntjira/settings.json</code> (права 600). Не передавай этот файл другим и не добавляй его в Git. Помощник может менять реальные задачи — включи подтверждение действий в AI-клиенте.</p></aside>
+                    <aside aria-label="Безопасность" class="mt-6 border-l-2 border-[#c5fa67]/60 pl-5 text-xs leading-6 text-[#a3a69a]"><p><strong class="font-medium text-[#f0f0e8]">Перед подключением.</strong> Токен хранится открытым текстом в настройках MCP твоего AI-приложения. Не передавай этот файл другим и не добавляй его в Git, а при утечке отзови токен в профиле Jira. Помощник может менять реальные задачи — включи подтверждение действий в AI-клиенте.</p></aside>
                 </section>
                 <section aria-labelledby="faq-title" class="grid gap-8 border-t border-white/15 py-12 md:grid-cols-[1fr_2fr] md:gap-16">
                     <div><p class="font-mono text-xs tracking-widest text-[#c5fa67]">ПЕРЕД СТАРТОМ</p><h2 id="faq-title" class="mt-4 text-3xl font-medium tracking-tight">Коротко о важном.</h2></div>
                     <div class="divide-y divide-white/15">
-                        <details class="group"><summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-5 py-4 text-sm font-medium">Работает с Jira Cloud?<span aria-hidden="true" class="text-xl text-[#c5fa67] group-open:rotate-45">+</span></summary><p class="pb-5 text-sm leading-6 text-[#a3a69a]">Нет. Поддерживаются Jira Server и Data Center с входом по логину и паролю. Вход только через браузерный SSO также не поддерживается.</p></details>
+                        <details class="group"><summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-5 py-4 text-sm font-medium">Работает с Jira Cloud?<span aria-hidden="true" class="text-xl text-[#c5fa67] group-open:rotate-45">+</span></summary><p class="pb-5 text-sm leading-6 text-[#a3a69a]">Нет. Поддерживается Jira Data Center 9 и новее с входом по персональному токену доступа.</p></details>
                         <details class="group"><summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-5 py-4 text-sm font-medium">Куда отправляются данные?<span aria-hidden="true" class="text-xl text-[#c5fa67] group-open:rotate-45">+</span></summary><p class="pb-5 text-sm leading-6 text-[#a3a69a]">bluntjira работает локально и обращается к твоему серверу Jira. Результаты передаются AI-клиенту и могут обрабатываться его провайдером модели. Проверь политику своего приложения и правила компании.</p></details>
                         <details class="group"><summary class="flex min-h-16 cursor-pointer list-none items-center justify-between gap-5 py-4 text-sm font-medium">Что делать, если запрос завершился ошибкой?<span aria-hidden="true" class="text-xl text-[#c5fa67] group-open:rotate-45">+</span></summary><p class="pb-5 text-sm leading-6 text-[#a3a69a]">Перед повторным созданием задачи или отправкой комментария проверь Jira: действие могло успеть выполниться. Остальные решения — в <a class="underline underline-offset-4 hover:text-[#c5fa67]" href="https://github.com/danillittle/bluntjira#если-не-работает">документации</a>.</p></details>
                     </div>

@@ -4,13 +4,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { JiraClient } from "../src/jira-client.js";
+import type { FetchLike } from "../src/jira-client.js";
 import { registerTools } from "../src/tools.js";
 
-const config = { url: "https://jira.example.com/jira", cookieName: "JSESSIONID", cookieValue: "test-session-token" };
+const config = { url: "https://jira.example.com/jira", token: "test-token" };
 
-async function connect(fetchImpl: typeof fetch) {
+async function connect(fetchImpl: FetchLike) {
   const jira = new JiraClient(config, { fetch: fetchImpl });
-  const server = new McpServer({ name: "bluntjira", version: "0.2.0" });
+  const server = new McpServer({ name: "bluntjira", version: "0.3.0" });
   registerTools(server, jira);
   const client = new Client({ name: "test-client", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -27,8 +28,8 @@ test("MCP initializes, lists get_projects and calls it through the Jira HTTP bou
     assert.equal(input, "https://jira.example.com/jira/rest/api/2/project");
     assert.equal(init?.method, "GET");
     assert.equal(new Headers(init?.headers).get("Accept"), "application/json");
-    assert.equal(new Headers(init?.headers).get("Cookie"), `${config.cookieName}=${config.cookieValue}`);
-    assert.equal(new Headers(init?.headers).get("Authorization"), null);
+    assert.equal(new Headers(init?.headers).get("Authorization"), `Bearer ${config.token}`);
+    assert.equal(new Headers(init?.headers).get("Cookie"), null);
     assert.equal(init?.redirect, "manual");
     return Response.json(projects);
   });
@@ -45,14 +46,14 @@ test("MCP initializes, lists get_projects and calls it through the Jira HTTP bou
 
 test("Jira execution errors become safe MCP tool errors", async (t) => {
   const connection = await connect(async () => Response.json({
-    errorMessages: [`Permission denied: ${config.cookieValue}`],
+    errorMessages: [`Permission denied: ${config.token}`],
   }, { status: 403 }));
   t.after(connection.close);
   const result = await connection.client.callTool({ name: "get_projects", arguments: {} });
   assert.equal(result.isError, true);
   assert.match(JSON.stringify(result.content), /HTTP 403/);
   assert.match(JSON.stringify(result.content), /Permission denied/);
-  assert.ok(!JSON.stringify(result).includes(config.cookieValue));
+  assert.ok(!JSON.stringify(result).includes(config.token));
 });
 
 test("MCP calls after an auth failure are rejected locally across tools", async (t) => {
@@ -79,4 +80,15 @@ test("unknown top-level arguments are rejected before calling Jira", async (t) =
   });
   assert.equal(result.isError, true);
   assert.equal(calls, 0);
+});
+
+test("oversized results are truncated with a hint to narrow the request", async (t) => {
+  const issues = Array.from({ length: 100 }, (_, i) => ({ key: `TEST-${i}`, description: "x".repeat(2000) }));
+  const connection = await connect(async () => Response.json({ issues }));
+  t.after(connection.close);
+  const result = await connection.client.callTool({ name: "search_issues", arguments: { jql: "project = TEST", fields: ["*all"] } });
+  assert.notEqual(result.isError, true);
+  const [content] = result.content as { type: string; text: string }[];
+  assert.ok(content!.text.length < 100_200);
+  assert.match(content!.text, /\[Truncated: the result has \d+ characters\. Request fewer fields or a smaller maxResults\.\]$/);
 });

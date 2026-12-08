@@ -1,34 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadJiraCredentials } from "../src/jira-client.js";
+import { loadJiraConfig } from "../src/jira-client.js";
 
 const validSettings = {
   JIRA_URL: "https://jira.example.com/jira/",
-  JIRA_USERNAME: "alice",
-  JIRA_PASSWORD: "opaque-password",
+  JIRA_TOKEN: "opaque-token",
 };
 
-test("preserves Jira context path while loading credentials", () => {
-  assert.deepEqual(loadJiraCredentials(validSettings), {
-    url: "https://jira.example.com/jira",
-    username: validSettings.JIRA_USERNAME,
-    password: validSettings.JIRA_PASSWORD,
-  });
+test("preserves Jira context path while loading settings", () => {
+  assert.deepEqual(loadJiraConfig(validSettings), { url: "https://jira.example.com/jira", token: validSettings.JIRA_TOKEN });
 });
 
-test("normalizes root URL without changing password", () => {
-  const config = loadJiraCredentials({ ...validSettings, JIRA_URL: "https://jira.example.com///" });
+test("normalizes root URL without changing the token", () => {
+  const config = loadJiraConfig({ ...validSettings, JIRA_URL: "https://jira.example.com///" });
   assert.equal(config.url, "https://jira.example.com");
-  assert.equal(config.password, validSettings.JIRA_PASSWORD);
+  assert.equal(config.token, validSettings.JIRA_TOKEN);
 });
 
-for (const key of ["JIRA_URL", "JIRA_USERNAME", "JIRA_PASSWORD"] as const) {
-  for (const value of key === "JIRA_PASSWORD" ? [undefined, ""] : [undefined, "", "   "]) {
-    test(`rejects ${key} when ${JSON.stringify(value)} without exposing password`, () => {
-      assert.throws(() => loadJiraCredentials({ ...validSettings, [key]: value }), (error: unknown) => {
+for (const [key, values] of [
+  ["JIRA_URL", [undefined, "", "   "]],
+  ["JIRA_TOKEN", [undefined, "", " opaque-token", "a b", "a\r\nb", "token-é"]],
+] as const) {
+  for (const value of values) {
+    test(`rejects ${key} when ${JSON.stringify(value)} without exposing the token`, () => {
+      assert.throws(() => loadJiraConfig({ ...validSettings, [key]: value }), (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, new RegExp(key));
-        assert.ok(!error.message.includes(validSettings.JIRA_PASSWORD));
+        assert.ok(!error.message.includes(validSettings.JIRA_TOKEN));
         return true;
       });
     });
@@ -42,7 +40,7 @@ for (const url of [
   "https://jira.example.com/jira#embedded-secret", "https://jira.example.com/jira?", "https://jira.example.com/jira#",
 ]) {
   test(`rejects unsafe or invalid URL ${url}`, () => {
-    assert.throws(() => loadJiraCredentials({ ...validSettings, JIRA_URL: url }), (error: unknown) => {
+    assert.throws(() => loadJiraConfig({ ...validSettings, JIRA_URL: url }), (error: unknown) => {
       assert.ok(error instanceof Error);
       assert.match(error.message, /JIRA_URL/);
       assert.ok(!error.message.includes("embedded-secret"));
@@ -53,9 +51,9 @@ for (const url of [
 }
 
 test("reports all missing settings without including secret values", () => {
-  assert.throws(() => loadJiraCredentials({ JIRA_URL: "invalid-url-secret" }), (error: unknown) => {
+  assert.throws(() => loadJiraConfig({ JIRA_URL: "invalid-url-secret" }), (error: unknown) => {
     assert.ok(error instanceof Error);
-    for (const key of ["JIRA_URL", "JIRA_USERNAME", "JIRA_PASSWORD"]) assert.ok(error.message.includes(key));
+    for (const key of ["JIRA_URL", "JIRA_TOKEN"]) assert.ok(error.message.includes(key));
     assert.ok(!error.message.includes("invalid-url-secret"));
     return true;
   });

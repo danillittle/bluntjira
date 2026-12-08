@@ -15,16 +15,11 @@ export async function createMockJira(hang = false) {
       "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
       "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", key, "-out", certificate,
     ]);
-    const requests: { path: string | undefined; authorization: string | undefined; cookie: string | undefined }[] = [];
+    const requests: { path: string | undefined; authorization: string | undefined }[] = [];
     const seen = Promise.withResolvers<void>();
     const disconnected = Promise.withResolvers<void>();
     const server = createServer({ key: await readFile(key), cert: await readFile(certificate) }, (request, response) => {
-      if (request.url === "/jira/rest/auth/1/session") {
-        response.writeHead(200, { "Content-Type": "application/json" });
-        response.end(JSON.stringify({ session: { name: "JSESSIONID", value: "mock-session" } }));
-        return;
-      }
-      requests.push({ path: request.url, authorization: request.headers.authorization, cookie: request.headers.cookie });
+      requests.push({ path: request.url, authorization: request.headers.authorization });
       response.once("close", () => disconnected.resolve());
       seen.resolve();
       if (!hang) {

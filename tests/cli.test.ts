@@ -7,14 +7,14 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createMockJira } from "./fixtures/mock-jira.js";
-import { createSettingsHome } from "./fixtures/settings.js";
+import { createHome } from "./fixtures/home.js";
 
 const entry = fileURLToPath(new URL("../src/index.js", import.meta.url));
-const credentials = { JIRA_USERNAME: "alice", JIRA_PASSWORD: "cli-test-password" };
+const token = "cli-test-token";
 
-function environment(home: string, certificate?: string): Record<string, string> {
+function environment(home: string, url: string, certificate?: string): Record<string, string> {
   return {
-    PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home,
+    PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home, JIRA_URL: url, JIRA_TOKEN: token,
     ...(certificate ? { NODE_EXTRA_CA_CERTS: certificate } : {}),
   };
 }
@@ -22,36 +22,36 @@ function environment(home: string, certificate?: string): Record<string, string>
 test("compiled CLI handles MCP calls against HTTPS Jira with trusted test CA", { timeout: 10_000 }, async (t) => {
   const jira = await createMockJira();
   t.after(jira.close);
-  const home = await createSettingsHome(t, { JIRA_URL: jira.url, ...credentials });
+  const home = await createHome(t);
   const transport = new StdioClientTransport({
     command: process.execPath, args: [entry], stderr: "pipe",
-    env: { ...environment(home, jira.certificate), JIRA_PASSWORD: "ignored-env-password" },
+    env: environment(home, jira.url, jira.certificate),
   });
   let stderr = "";
   transport.stderr?.on("data", (chunk) => { stderr += String(chunk); });
   const client = new Client({ name: "cli-test", version: "1.0.0" });
   t.after(() => client.close());
   await client.connect(transport);
-  assert.equal((await client.listTools()).tools.length, 9);
+  assert.equal((await client.listTools()).tools.length, 12);
   const result = await client.callTool({ name: "get_projects", arguments: {} });
   assert.notEqual(result.isError, true);
   assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify([{ key: "TEST", name: "Mock Jira" }]) }]);
   assert.equal(jira.requests.length, 1);
   assert.equal(jira.requests[0]?.path, "/jira/rest/api/2/project");
-  assert.equal(jira.requests[0]?.cookie, "JSESSIONID=mock-session");
+  assert.equal(jira.requests[0]?.authorization, "Bearer cli-test-token");
   assert.equal(stderr, "");
 });
 
 test("CLI refuses invalid settings before opening stdio, without exposing credentials", async (t) => {
-  const home = await createSettingsHome(t, { JIRA_URL: "http://embedded-user:embedded-secret@jira.example.com", ...credentials });
+  const home = await createHome(t);
   const child = spawnSync(process.execPath, [entry], {
-    env: environment(home), encoding: "utf8", timeout: 3000,
+    env: environment(home, "http://embedded-user:embedded-secret@jira.example.com"), encoding: "utf8", timeout: 3000,
   });
   assert.equal(child.error, undefined);
   assert.equal(child.status, 1);
   assert.equal(child.stdout, "");
-  assert.match(child.stderr, /JIRA_URL/);
-  for (const value of [credentials.JIRA_PASSWORD, "embedded-secret"]) {
+  assert.match(child.stderr, /environment variables: JIRA_URL\./);
+  for (const value of [token, "embedded-secret"]) {
     assert.ok(!child.stderr.includes(value));
   }
 });
@@ -60,8 +60,8 @@ for (const termination of ["stdin", "SIGINT", "SIGTERM"] as const) {
   test(`CLI ${termination} aborts an active Jira request and exits cleanly`, { timeout: 10_000 }, async (t) => {
     const jira = await createMockJira(true);
     t.after(jira.close);
-    const home = await createSettingsHome(t, { JIRA_URL: jira.url, ...credentials });
-    const child = spawn(process.execPath, [entry], { env: environment(home, jira.certificate), stdio: "pipe" });
+    const home = await createHome(t);
+    const child = spawn(process.execPath, [entry], { env: environment(home, jira.url, jira.certificate), stdio: "pipe" });
     t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
     const closed = once(child, "close");
     let stderr = "";

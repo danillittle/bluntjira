@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { createHome } from "./fixtures/home.js";
 import { createMockJira } from "./fixtures/mock-jira.js";
-import { createSettingsHome } from "./fixtures/settings.js";
 
 const entry = fileURLToPath(new URL("../src/index.js", import.meta.url));
-const settings = { JIRA_URL: "https://jira.example.com", JIRA_USERNAME: "alice", JIRA_PASSWORD: "file-password" };
+const env = { JIRA_URL: "https://jira.example.com", JIRA_TOKEN: "env-secret-token" };
 
 function launch(home: string, overrides: Record<string, string> = {}) {
   return spawnSync(process.execPath, [entry], {
@@ -18,13 +16,12 @@ function launch(home: string, overrides: Record<string, string> = {}) {
   });
 }
 
-test("CLI ignores Jira environment variables when settings are valid", async (t) => {
+test("CLI starts with Jira settings from environment variables", async (t) => {
   const jira = await createMockJira();
   t.after(jira.close);
-  const home = await createSettingsHome(t, { ...settings, JIRA_URL: jira.url });
-  // Async spawn: the in-process mock Jira must keep serving the login request.
+  const home = await createHome(t);
   const child = spawn(process.execPath, [entry], {
-    env: { HOME: home, USERPROFILE: home, JIRA_URL: "http://invalid.example.com", JIRA_USERNAME: "bad", JIRA_PASSWORD: "bad", NODE_EXTRA_CA_CERTS: jira.certificate },
+    env: { HOME: home, USERPROFILE: home, ...env, JIRA_URL: jira.url, NODE_EXTRA_CA_CERTS: jira.certificate },
     stdio: ["pipe", "ignore", "pipe"],
   });
   let stderr = "";
@@ -35,33 +32,18 @@ test("CLI ignores Jira environment variables when settings are valid", async (t)
   assert.equal(stderr, "");
 });
 
-test("Jira environment variables cannot replace a missing settings file", async (t) => {
-  const home = await createSettingsHome(t);
-  const result = launch(home, settings);
+test("CLI names every missing environment variable", async (t) => {
+  const result = launch(await createHome(t));
   assert.equal(result.error, undefined);
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
-  assert.match(result.stderr, /settings.*login/i);
-  assert.ok(!result.stderr.includes(settings.JIRA_PASSWORD));
+  assert.match(result.stderr, /environment variables: JIRA_URL, JIRA_TOKEN\. Set them in the MCP server config/);
 });
 
-test("Jira environment variables cannot repair invalid file settings", async (t) => {
-  const home = await createSettingsHome(t, { ...settings, JIRA_URL: "invalid-url-secret" });
-  const result = launch(home, settings);
-  assert.equal(result.error, undefined);
+test("CLI reports invalid environment variables without exposing their values", async (t) => {
+  const result = launch(await createHome(t), { JIRA_URL: "invalid-url-secret", JIRA_TOKEN: env.JIRA_TOKEN });
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
-  assert.match(result.stderr, /settings.*JIRA_URL.*login/i);
-  for (const secret of [settings.JIRA_PASSWORD, "invalid-url-secret"]) assert.ok(!result.stderr.includes(secret));
-});
-
-test("CLI reports malformed settings safely and suggests login", async (t) => {
-  const home = await createSettingsHome(t, settings);
-  await writeFile(path.join(home, ".bluntjira", "settings.json"), '{"secret":"must-not-leak"');
-  const result = launch(home);
-  assert.equal(result.error, undefined);
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, "");
-  assert.match(result.stderr, /settings.*login/i);
-  assert.ok(!result.stderr.includes("must-not-leak"));
+  assert.match(result.stderr, /environment variables: JIRA_URL\./);
+  for (const secret of [env.JIRA_TOKEN, "invalid-url-secret"]) assert.ok(!result.stderr.includes(secret));
 });

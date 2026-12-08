@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { JiraClient, JiraRequestError } from "../src/jira-client.js";
-import { LoginError } from "../src/login.js";
 
-const config = { url: "https://jira.example.com", cookieName: "JSESSIONID", cookieValue: "test-session-token" };
+const config = { url: "https://jira.example.com", token: "test-token" };
 function clock() {
   let time = Date.parse("2026-01-01T00:00:00Z");
   const waits: number[] = [];
@@ -80,17 +79,19 @@ test("invalid Retry-After falls back to normal backoff", async () => {
   assert.ok(time.waits[0]! >= 1000 && time.waits[0]! <= 1250);
 });
 
+const captcha = { "X-Authentication-Denied-Reason": "CAPTCHA_CHALLENGE; login-url=https://jira.example.com/jira/login.jsp" };
+
 for (const status of [401, 403]) {
-  test(`HTTP ${status} is never retried and pauses reads and writes for five minutes`, async () => {
+  test(`HTTP ${status === 401 ? 401 : "403 with CAPTCHA"} is never retried and pauses reads and writes for five minutes`, async () => {
     const time = clock();
     let calls = 0;
     const jira = new JiraClient(config, { ...time, fetch: async () => {
       calls++;
-      return calls === 1 ? Response.json({}, { status }) : Response.json([]);
+      return calls === 1 ? Response.json({}, { status, headers: status === 403 ? captcha : {} }) : Response.json([]);
     } });
     await assert.rejects(jira.getProjects(), status === 401
-      ? /HTTP 401.*session may have expired.*bluntjira login/
-      : /HTTP 403.*paused/);
+      ? /HTTP 401.*personal access token.*JIRA_TOKEN.*paused/
+      : /HTTP 403.*CAPTCHA.*paused/);
     await assert.rejects(jira.getIssue("TEST-1"), (error: unknown) => {
       assert.ok(error instanceof JiraRequestError);
       assert.equal(error.kind, "cooldown");
@@ -207,12 +208,24 @@ test("auth headers start the pause even if the response body fails", async () =>
   assert.equal(calls, 1);
 });
 
+test("a permission 403 fails only its own request and pauses nothing", async () => {
+  let calls = 0;
+  const jira = new JiraClient(config, { fetch: async () => {
+    calls++;
+    return calls === 1 ? Response.json({ errorMessages: ["No permission to assign"] }, { status: 403 }) : Response.json([]);
+  } });
+  await assert.rejects(jira.assignIssue("TEST-1", "bob"), (error: unknown) =>
+    error instanceof JiraRequestError && /No permission/.test(error.message) && !/paused/.test(error.message));
+  assert.deepEqual(await jira.getProjects(), []);
+  assert.equal(calls, 2);
+});
+
 test("an auth failure from a write also pauses subsequent reads", async () => {
   let calls = 0;
   const jira = new JiraClient(config, { fetch: async () => {
-    calls++; return Response.json({}, { status: 403 });
+    calls++; return Response.json({}, { status: 403, headers: { "X-Seraph-LoginReason": "AUTHENTICATION_DENIED" } });
   } });
-  await assert.rejects(jira.addComment("TEST-1", "Not retried"), /HTTP 403.*paused/);
+  await assert.rejects(jira.addComment("TEST-1", "Not retried"), /HTTP 403.*CAPTCHA.*paused/);
   await assert.rejects(jira.getProjects(), /paused/);
   assert.equal(calls, 1);
 });
@@ -233,81 +246,4 @@ test("another request's auth failure prevents a pending retry", async () => {
   resume.resolve();
   await assert.rejects(read, /paused/);
   assert.equal(calls, 2);
-});
-
-test("a 401 triggers one automatic re-login and the request is retried with the new cookie", async () => {
-  const cookies: (string | null)[] = [];
-  let reauths = 0;
-  const client = new JiraClient(config, {
-    fetch: async (_input, init) => {
-      const cookie = new Headers(init?.headers).get("Cookie");
-      cookies.push(cookie);
-      return cookie === "JSESSIONID=fresh" ? Response.json([]) : new Response("{}", { status: 401 });
-    },
-    reauth: async () => { reauths++; return { cookieName: "JSESSIONID", cookieValue: "fresh" }; },
-  });
-  assert.deepEqual(await client.getProjects(), []);
-  assert.equal(reauths, 1);
-  assert.deepEqual(cookies, [`${config.cookieName}=${config.cookieValue}`, "JSESSIONID=fresh"]);
-});
-
-test("the first request logs in lazily, without a configured cookie", async () => {
-  let logins = 0;
-  const cookies: (string | null)[] = [];
-  const client = new JiraClient({ url: config.url }, {
-    fetch: async (_input, init) => { cookies.push(new Headers(init?.headers).get("Cookie")); return Response.json([]); },
-    reauth: async () => { logins++; return { cookieName: "JSESSIONID", cookieValue: "lazy" }; },
-  });
-  await client.getProjects();
-  await client.getProjects();
-  assert.equal(logins, 1);
-  assert.deepEqual(cookies, ["JSESSIONID=lazy", "JSESSIONID=lazy"]);
-});
-
-test("concurrent expired requests share one login", async () => {
-  let logins = 0;
-  const client = new JiraClient(config, {
-    fetch: async (_input, init) => new Headers(init?.headers).get("Cookie") === "JSESSIONID=fresh"
-      ? Response.json([]) : new Response("{}", { status: 401 }),
-    reauth: async () => { logins++; await delay(5); return { cookieName: "JSESSIONID", cookieValue: "fresh" }; },
-  });
-  await Promise.all([client.getProjects(), client.getProjects(), client.getProjects()]);
-  assert.equal(logins, 1);
-});
-
-test("a persistent 401 after re-login is not retried again", async () => {
-  let calls = 0;
-  let logins = 0;
-  const client = new JiraClient(config, {
-    fetch: async () => { calls++; return new Response("{}", { status: 401 }); },
-    reauth: async () => { logins++; return { cookieName: "JSESSIONID", cookieValue: "fresh" }; },
-  });
-  await assert.rejects(client.getProjects(), (error: unknown) => error instanceof JiraRequestError && error.status === 401);
-  assert.equal(calls, 2);
-  assert.equal(logins, 1);
-});
-
-test("rejected credentials stop further login attempts, transient failures do not", async () => {
-  let logins = 0;
-  let rejected = false;
-  const client = new JiraClient(config, {
-    fetch: async () => new Response("{}", { status: 401 }),
-    reauth: async () => { logins++; throw new LoginError("Jira login failed (HTTP 401)", rejected); },
-  });
-  await assert.rejects(client.getProjects(), /Jira login failed/);
-  await assert.rejects(client.getProjects(), /Jira login failed/);
-  assert.equal(logins, 2, "transient failures are retried by the next request");
-  rejected = true;
-  await assert.rejects(client.getProjects(), /Jira login failed/);
-  await assert.rejects(client.getProjects(), (error: unknown) => error instanceof JiraRequestError && error.status === 401);
-  assert.equal(logins, 3, "no login attempt after Jira rejected the credentials");
-});
-
-test("a failed login on a write is not reported as an unknown write outcome", async () => {
-  const client = new JiraClient({ url: config.url }, {
-    fetch: async () => { throw new Error("must not be called"); },
-    reauth: async () => { throw new LoginError("Unable to reach Jira for login"); },
-  });
-  await assert.rejects(client.addComment("A-1", "x"), (error: unknown) =>
-    error instanceof Error && !error.message.includes("Write outcome"));
 });
